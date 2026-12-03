@@ -351,26 +351,23 @@ func (s *Service) CreateAndRun(ctx context.Context, input CreateProjectInput) (*
 	}
 
 	var (
-		resBytes     []byte
-		pipelineUsed string
-		aiErr        error
-		actionType   string
+		imgRes     *ImageResult
+		aiErr      error
+		actionType string
 	)
 	if mode == ModeEdit {
 		actionType = ActionEdit
-		resBytes, pipelineUsed, aiErr = s.pipeline.Edit(ctx, srcBytes, effectivePrompt, imageModel, aspectRatio)
+		imgRes, aiErr = s.pipeline.EditResult(ctx, srcBytes, effectivePrompt, imageModel, aspectRatio)
 	} else {
 		actionType = ActionGenerate
-		resBytes, pipelineUsed, aiErr = s.pipeline.Generate(ctx, effectivePrompt, imageModel, aspectRatio)
+		imgRes, aiErr = s.pipeline.GenerateResult(ctx, effectivePrompt, imageModel, aspectRatio)
 	}
 	if aiErr != nil {
 		s.markProjectFailed(ctx, proj, aiErr)
 		return nil, aiErr
 	}
 
-	resMIME, resExt := detectOutputImageFormat(resBytes)
-	resKey := fmt.Sprintf("images/%d/%d/v1_%s%s", input.UserID, proj.ID, newRandomHexUUID(), resExt)
-	resURL, err := s.storage.PutObject(ctx, resKey, resMIME, resBytes)
+	resKey, resURL, err := s.storeResultImage(ctx, input.UserID, proj.ID, 1, imgRes)
 	if err != nil {
 		s.markProjectFailed(ctx, proj, err)
 		return nil, fmt.Errorf("images: upload generated image: %w", err)
@@ -384,7 +381,7 @@ func (s *Service) CreateAndRun(ctx context.Context, input CreateProjectInput) (*
 		ImageKey:     resKey,
 		ImageURL:     resURL,
 		Model:        imageModel,
-		PipelineUsed: pipelineUsed,
+		PipelineUsed: imgRes.PipelineUsed,
 	}
 	if err := s.store.AddRevision(ctx, rev); err != nil {
 		s.markProjectFailed(ctx, proj, err)
@@ -418,11 +415,11 @@ func (s *Service) Refine(ctx context.Context, userID, projectID int64, prompt, m
 	if err != nil {
 		return nil, err
 	}
-	if proj.CurrentImageKey == "" {
+	if proj.CurrentImageKey == "" && proj.CurrentImageURL == "" {
 		return nil, fmt.Errorf("%w: project has no current image", ErrInvalidInput)
 	}
 
-	currentBytes, _, err := s.storage.GetObject(ctx, proj.CurrentImageKey)
+	currentBytes, err := s.loadCurrentImageBytes(ctx, proj)
 	if err != nil {
 		return nil, fmt.Errorf("images: load current image: %w", err)
 	}
@@ -435,16 +432,14 @@ func (s *Service) Refine(ctx context.Context, userID, projectID int64, prompt, m
 		useModel = defaultImageModel
 	}
 
-	resBytes, pipelineUsed, err := s.pipeline.Edit(ctx, currentBytes, cleanPrompt, useModel, proj.AspectRatio)
+	imgRes, err := s.pipeline.EditResult(ctx, currentBytes, cleanPrompt, useModel, proj.AspectRatio)
 	if err != nil {
 		s.markProjectFailed(ctx, proj, err)
 		return nil, err
 	}
 
 	nextVersion := nextRevisionVersion(proj)
-	resMIME, resExt := detectOutputImageFormat(resBytes)
-	resKey := fmt.Sprintf("images/%d/%d/v%d_%s%s", userID, proj.ID, nextVersion, newRandomHexUUID(), resExt)
-	resURL, err := s.storage.PutObject(ctx, resKey, resMIME, resBytes)
+	resKey, resURL, err := s.storeResultImage(ctx, userID, proj.ID, nextVersion, imgRes)
 	if err != nil {
 		s.markProjectFailed(ctx, proj, err)
 		return nil, fmt.Errorf("images: upload refined image: %w", err)
@@ -458,7 +453,7 @@ func (s *Service) Refine(ctx context.Context, userID, projectID int64, prompt, m
 		ImageKey:     resKey,
 		ImageURL:     resURL,
 		Model:        useModel,
-		PipelineUsed: pipelineUsed,
+		PipelineUsed: imgRes.PipelineUsed,
 	}
 	if err := s.store.AddRevision(ctx, rev); err != nil {
 		return nil, err
@@ -564,6 +559,38 @@ func (s *Service) GetAsset(ctx context.Context, key string) ([]byte, string, err
 		return nil, "", errors.New("images: storage is nil")
 	}
 	return s.storage.GetObject(ctx, key)
+}
+
+func (s *Service) storeResultImage(ctx context.Context, userID, projectID int64, version int, res *ImageResult) (string, string, error) {
+	if res == nil {
+		return "", "", errors.New("images: empty image result")
+	}
+	if _, isMem := s.storage.(*storage.MemoryStorage); isMem && res.URL != "" {
+		return "", res.URL, nil
+	}
+	resMIME, resExt := detectOutputImageFormat(res.Bytes)
+	resKey := fmt.Sprintf("images/%d/%d/v%d_%s%s", userID, projectID, version, newRandomHexUUID(), resExt)
+	resURL, err := s.storage.PutObject(ctx, resKey, resMIME, res.Bytes)
+	if err != nil {
+		return "", "", err
+	}
+	return resKey, resURL, nil
+}
+
+func (s *Service) loadCurrentImageBytes(ctx context.Context, proj *Project) ([]byte, error) {
+	if proj.CurrentImageKey != "" {
+		data, _, err := s.storage.GetObject(ctx, proj.CurrentImageKey)
+		if err == nil && len(data) > 0 {
+			return data, nil
+		}
+		if proj.CurrentImageURL == "" {
+			return nil, err
+		}
+	}
+	if strings.HasPrefix(proj.CurrentImageURL, "https://") || strings.HasPrefix(proj.CurrentImageURL, "http://") {
+		return s.pipeline.DownloadURL(ctx, proj.CurrentImageURL)
+	}
+	return nil, errors.New("images: current image not available")
 }
 
 func (s *Service) ensureReady() error {

@@ -825,3 +825,50 @@ func TestModule_ChatPhotoUploadAndPresetUX(t *testing.T) {
 		t.Fatalf("expected StepReady when uploading photo with prior generate preset, got step=%q text=%q err=%v", res4.NewStep, res4.Text, err)
 	}
 }
+
+func TestService_PreservesGatewayURLInMemoryModeAndRefines(t *testing.T) {
+	pngBytes := makeTestPNGBytes(t)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(pngBytes)
+	}))
+	defer srv.Close()
+
+	st := NewMemoryStore()
+	obj := storage.NewMemoryStorage("/api/v1/images/assets")
+	gw := &mockAIGateway{
+		generateImageFn: func(ctx context.Context, prompt, model, size string) ([]byte, string, error) {
+			return pngBytes, srv.URL + "/v1/images/result/v1-id", nil
+		},
+		editImageFn: func(ctx context.Context, imageBytes []byte, prompt, model, size string) ([]byte, string, error) {
+			return pngBytes, srv.URL + "/v1/images/result/v2-id", nil
+		},
+	}
+	svc := NewService(st, NewPipeline(gw), obj)
+
+	proj, err := svc.CreateAndRun(context.Background(), CreateProjectInput{
+		UserID: 99,
+		Mode:   ModeGenerate,
+		Prompt: "geometric green pyramid",
+	})
+	if err != nil {
+		t.Fatalf("CreateAndRun() error = %v", err)
+	}
+	if proj.CurrentImageURL != srv.URL+"/v1/images/result/v1-id" {
+		t.Fatalf("expected gateway URL preserved, got %q", proj.CurrentImageURL)
+	}
+	if proj.CurrentImageKey != "" {
+		t.Fatalf("expected empty CurrentImageKey when using gateway S3 URL, got %q", proj.CurrentImageKey)
+	}
+
+	refined, err := svc.Refine(context.Background(), 99, proj.ID, "make it brighter", "")
+	if err != nil {
+		t.Fatalf("Refine() error = %v", err)
+	}
+	if refined.CurrentImageURL != srv.URL+"/v1/images/result/v2-id" {
+		t.Fatalf("expected refined gateway URL, got %q", refined.CurrentImageURL)
+	}
+	if refined.CurrentVersion != 2 {
+		t.Fatalf("expected CurrentVersion=2, got %d", refined.CurrentVersion)
+	}
+}

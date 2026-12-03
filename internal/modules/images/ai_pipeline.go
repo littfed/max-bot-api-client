@@ -156,7 +156,7 @@ func (g *aiClientGateway) GenerateImage(ctx context.Context, prompt, model, size
 		Prompt:         prompt,
 		Model:          strings.TrimSpace(model),
 		Size:           size,
-		ResponseFormat: "b64_json",
+		ResponseFormat: "url",
 	})
 	if err != nil {
 		return nil, "", err
@@ -177,7 +177,7 @@ func (g *aiClientGateway) EditImage(ctx context.Context, imageBytes []byte, prom
 		Prompt:         prompt,
 		Model:          strings.TrimSpace(model),
 		Size:           size,
-		ResponseFormat: "b64_json",
+		ResponseFormat: "url",
 	})
 	if err != nil {
 		return nil, "", err
@@ -211,16 +211,32 @@ func (p *Pipeline) ListImageModels(_ context.Context) ([]ModelOption, error) {
 	return append([]ModelOption(nil), defaultImageModels...), nil
 }
 
+// ImageResult holds the generated/edited image bytes, optional persistent gateway URL, and pipeline name.
+type ImageResult struct {
+	Bytes        []byte
+	URL          string
+	PipelineUsed string
+}
+
 // Generate creates a new image from a text prompt. If the prompt contains Cyrillic
 // characters, it attempts a fast Chat translation/enrichment to English, falling back
 // to the raw prompt if Chat fails.
 func (p *Pipeline) Generate(ctx context.Context, prompt, model, aspectRatio string) ([]byte, string, error) {
+	res, err := p.GenerateResult(ctx, prompt, model, aspectRatio)
+	if err != nil {
+		return nil, "", err
+	}
+	return res.Bytes, res.PipelineUsed, nil
+}
+
+// GenerateResult creates a new image from a text prompt and preserves any persistent gateway URL.
+func (p *Pipeline) GenerateResult(ctx context.Context, prompt, model, aspectRatio string) (*ImageResult, error) {
 	if p.gw == nil {
-		return nil, "", errors.New("images: ai gateway is nil")
+		return nil, errors.New("images: ai gateway is nil")
 	}
 	cleanPrompt := strings.TrimSpace(prompt)
 	if cleanPrompt == "" {
-		return nil, "", errors.New("images: prompt is required")
+		return nil, errors.New("images: prompt is required")
 	}
 
 	genPrompt := p.prepareEnglishPrompt(ctx, cleanPrompt)
@@ -231,27 +247,40 @@ func (p *Pipeline) Generate(ctx context.Context, prompt, model, aspectRatio stri
 
 	data, imgURL, err := p.gw.GenerateImage(reqCtx, genPrompt, model, size)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	resolved, err := resolveImageBytes(reqCtx, p.httpClient, data, imgURL)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return resolved, PipelineGenerations, nil
+	return &ImageResult{
+		Bytes:        resolved,
+		URL:          externalHTTPURL(imgURL),
+		PipelineUsed: PipelineGenerations,
+	}, nil
 }
 
 // Edit modifies an existing image. It tries EditImage first and automatically falls
 // back to Vision + Chat + GenerateImage when the gateway does not support /images/edits.
 func (p *Pipeline) Edit(ctx context.Context, srcBytes []byte, prompt, model, aspectRatio string) ([]byte, string, error) {
+	res, err := p.EditResult(ctx, srcBytes, prompt, model, aspectRatio)
+	if err != nil {
+		return nil, "", err
+	}
+	return res.Bytes, res.PipelineUsed, nil
+}
+
+// EditResult modifies an existing image and preserves any persistent gateway URL.
+func (p *Pipeline) EditResult(ctx context.Context, srcBytes []byte, prompt, model, aspectRatio string) (*ImageResult, error) {
 	if p.gw == nil {
-		return nil, "", errors.New("images: ai gateway is nil")
+		return nil, errors.New("images: ai gateway is nil")
 	}
 	if len(srcBytes) == 0 {
-		return nil, "", errors.New("images: source image bytes are required")
+		return nil, errors.New("images: source image bytes are required")
 	}
 	cleanPrompt := strings.TrimSpace(prompt)
 	if cleanPrompt == "" {
-		return nil, "", errors.New("images: edit prompt is required")
+		return nil, errors.New("images: edit prompt is required")
 	}
 
 	size := aspectRatioToSize(aspectRatio)
@@ -263,25 +292,29 @@ func (p *Pipeline) Edit(ctx context.Context, srcBytes []byte, prompt, model, asp
 	if err == nil {
 		resolved, resolveErr := resolveImageBytes(editCtx, p.httpClient, data, imgURL)
 		if resolveErr != nil {
-			return nil, "", resolveErr
+			return nil, resolveErr
 		}
-		return resolved, PipelineEdits, nil
+		return &ImageResult{
+			Bytes:        resolved,
+			URL:          externalHTTPURL(imgURL),
+			PipelineUsed: PipelineEdits,
+		}, nil
 	}
 
 	if !isEditUnsupportedError(err) {
-		return nil, "", err
+		return nil, err
 	}
 
 	return p.editViaVisionFallback(ctx, srcBytes, cleanPrompt, model, size)
 }
 
-func (p *Pipeline) editViaVisionFallback(ctx context.Context, srcBytes []byte, editPrompt, model, size string) ([]byte, string, error) {
+func (p *Pipeline) editViaVisionFallback(ctx context.Context, srcBytes []byte, editPrompt, model, size string) (*ImageResult, error) {
 	dataURI := encodeImageDataURI(srcBytes)
 
 	visionPrompt := "Describe this image in rich visual detail: main subject, pose or layout, composition, lighting, color palette, background, and artistic style. Be concise and factual."
 	description, err := p.gw.Vision(ctx, visionPrompt, dataURI)
 	if err != nil {
-		return nil, "", fmt.Errorf("images: vision fallback failed: %w", err)
+		return nil, fmt.Errorf("images: vision fallback failed: %w", err)
 	}
 
 	systemPrompt := "You are an expert AI image prompt engineer. Merge the original image description with the requested edit into a single cohesive, detailed English image-generation prompt. Output only the final prompt text."
@@ -300,13 +333,30 @@ func (p *Pipeline) editViaVisionFallback(ctx context.Context, srcBytes []byte, e
 
 	data, imgURL, err := p.gw.GenerateImage(genCtx, mergedPrompt, model, size)
 	if err != nil {
-		return nil, "", fmt.Errorf("images: vision fallback generation failed: %w", err)
+		return nil, fmt.Errorf("images: vision fallback generation failed: %w", err)
 	}
 	resolved, err := resolveImageBytes(genCtx, p.httpClient, data, imgURL)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return resolved, PipelineVisionFallback, nil
+	return &ImageResult{
+		Bytes:        resolved,
+		URL:          externalHTTPURL(imgURL),
+		PipelineUsed: PipelineVisionFallback,
+	}, nil
+}
+
+// DownloadURL fetches image bytes from an external HTTP(S) URL using the pipeline's HTTP client.
+func (p *Pipeline) DownloadURL(ctx context.Context, rawURL string) ([]byte, error) {
+	return downloadImageURL(ctx, p.httpClient, rawURL)
+}
+
+func externalHTTPURL(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "http://") {
+		return trimmed
+	}
+	return ""
 }
 
 func (p *Pipeline) prepareEnglishPrompt(ctx context.Context, prompt string) string {

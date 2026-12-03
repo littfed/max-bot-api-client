@@ -286,7 +286,7 @@ func (h *imagesHandler) handleRefineProject(w http.ResponseWriter, r *http.Reque
 		writeImagesServiceError(w, "failed to refine project", err)
 		return
 	}
-	if proj.CurrentImageKey == "" {
+	if proj.CurrentImageKey == "" && proj.CurrentImageURL == "" {
 		writeError(w, http.StatusBadRequest, "project has no current image")
 		return
 	}
