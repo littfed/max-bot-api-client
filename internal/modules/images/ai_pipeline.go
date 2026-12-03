@@ -16,17 +16,19 @@ import (
 )
 
 const (
-	chatTimeout    = 60 * time.Second
-	visionTimeout  = 30 * time.Second
-	imageTimeout   = 90 * time.Second
-	modelsTimeout  = 10 * time.Second
-	modelsCacheTTL = 5 * time.Minute
-	chatMaxTokens  = 4096
+	chatTimeout      = 60 * time.Second
+	visionTimeout    = 30 * time.Second
+	imageTimeout     = 180 * time.Second
+	imageEditTimeout = 300 * time.Second
+	modelsTimeout    = 10 * time.Second
+	modelsCacheTTL   = 5 * time.Minute
+	chatMaxTokens    = 4096
 )
 
 var defaultImageModels = []ModelOption{
-	{ID: "flux", Label: "FLUX", Description: "Universal high-quality image generation"},
-	{ID: "gpt-image-1", Label: "GPT Image 1", Description: "OpenAI image generation and editing"},
+	{ID: "gemini-4-hydrogen-low", Label: "Gemini 4 Hydrogen (agy-gateway)", Description: "Рекомендуемая модель генерации и редактирования (agy-gateway-image)"},
+	{ID: "imagen-3", Label: "Imagen 3 (agy-gateway)", Description: "Google Imagen 3 через agy-gateway-image"},
+	{ID: "flux", Label: "FLUX", Description: "Универсальная быстрая генерация изображений"},
 }
 
 // AIGateway abstracts chat, model listing, vision, image generation, and image editing.
@@ -167,7 +169,7 @@ func (g *aiClientGateway) EditImage(ctx context.Context, imageBytes []byte, prom
 	if g.client == nil {
 		return nil, "", errors.New("images: ai client is nil")
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, imageTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, imageEditTimeout)
 	defer cancel()
 
 	resp, err := g.client.EditImage(reqCtx, &ai.ImageEditRequest{
@@ -201,7 +203,7 @@ type Pipeline struct {
 func NewPipeline(gw AIGateway) *Pipeline {
 	return &Pipeline{
 		gw:         gw,
-		httpClient: &http.Client{Timeout: imageTimeout},
+		httpClient: &http.Client{Timeout: imageEditTimeout},
 	}
 }
 
@@ -223,6 +225,12 @@ func (p *Pipeline) ListImageModels(ctx context.Context) ([]ModelOption, error) {
 
 	var result []ModelOption
 	seen := make(map[string]struct{})
+	// Always surface primary agy-gateway-image models first so they are selected by default in Mini App.
+	for _, opt := range defaultImageModels[:2] {
+		key := strings.ToLower(opt.ID)
+		seen[key] = struct{}{}
+		result = append(result, opt)
+	}
 	for _, id := range rawModels {
 		trimmed := strings.TrimSpace(id)
 		if trimmed == "" || !isImageModelID(trimmed) {
@@ -294,7 +302,7 @@ func (p *Pipeline) Edit(ctx context.Context, srcBytes []byte, prompt, model, asp
 
 	size := aspectRatioToSize(aspectRatio)
 
-	editCtx, editCancel := context.WithTimeout(ctx, imageTimeout)
+	editCtx, editCancel := context.WithTimeout(ctx, imageEditTimeout)
 	defer editCancel()
 
 	data, imgURL, err := p.gw.EditImage(editCtx, srcBytes, cleanPrompt, model, size)
@@ -364,11 +372,11 @@ func aspectRatioToSize(aspectRatio string) string {
 	case "1:1":
 		return "1024x1024"
 	case "16:9":
-		return "1344x768"
+		return "1792x1024"
 	case "9:16":
-		return "768x1344"
+		return "1024x1792"
 	case "4:3":
-		return "1152x896"
+		return "1200x896"
 	default:
 		return "1024x1024"
 	}

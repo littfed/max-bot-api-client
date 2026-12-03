@@ -28,7 +28,7 @@ var (
 // MaxUploadBytes is the maximum allowed size for uploaded source images (10 MiB).
 const MaxUploadBytes = 10 * 1024 * 1024
 
-const defaultImageModel = "flux"
+const defaultImageModel = "gemini-4-hydrogen-low"
 
 // ValidateImageBytes checks that data is non-empty, within MaxUploadBytes, and has a
 // supported image MIME type (JPEG, PNG, or WebP).

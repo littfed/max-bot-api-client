@@ -146,7 +146,15 @@ func main() {
 		imageModel = strings.TrimSpace(os.Getenv("GMA_IMAGE_MODEL"))
 	}
 	if imageModel == "" {
-		imageModel = "gemini-2.5-flash-image"
+		imageModel = "gemini-4-hydrogen-low"
+	}
+
+	imageProvider := strings.TrimSpace(os.Getenv("AI_IMAGE_PROVIDER"))
+	if imageProvider == "" {
+		imageProvider = strings.TrimSpace(os.Getenv("GMA_IMAGE_PROVIDER"))
+	}
+	if imageProvider == "" {
+		imageProvider = "agy-gateway-image"
 	}
 
 	voiceModel := strings.TrimSpace(os.Getenv("AI_VOICE_MODEL"))
@@ -161,7 +169,9 @@ func main() {
 		aiGatewayURL,
 		aiGatewayKey,
 		ai.WithDefaultChatModel(chatModel),
-		ai.WithTimeout(120*time.Second),
+		ai.WithDefaultImageModel(imageModel),
+		ai.WithDefaultImageProvider(imageProvider),
+		ai.WithTimeout(300*time.Second),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -169,7 +179,12 @@ func main() {
 
 	if pingAI(ctx, aiClient, 25*time.Second) {
 		hood.SetAIAvailable(true)
-		logger.Info("AI Gateway успешно подключен", slog.String("url", aiGatewayURL), slog.String("chat_model", chatModel))
+		logger.Info("AI Gateway успешно подключен",
+			slog.String("url", aiGatewayURL),
+			slog.String("chat_model", chatModel),
+			slog.String("image_provider", imageProvider),
+			slog.String("image_model", imageModel),
+		)
 	} else {
 		logger.Info("AI Gateway оффлайн или не запущен при старте (AI раздел временно скрыт, запущен фоновый ретрай)", slog.String("url", aiGatewayURL))
 		// Background retry: re-probe periodically so when gateway warms up, AI becomes available automatically

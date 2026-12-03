@@ -127,6 +127,7 @@ type VisionRequest struct {
 type ImageRequest struct {
 	Prompt         string `json:"prompt"`
 	Model          string `json:"model,omitempty"`
+	Provider       string `json:"-"` // Optional gateway ?provider=... override
 	Size           string `json:"size,omitempty"` // e.g. "512x512", "1024x1024"
 	ResponseFormat string `json:"response_format,omitempty"` // "b64_json" or "url"
 }
@@ -145,6 +146,7 @@ type ImageEditRequest struct {
 	Filename       string `json:"filename,omitempty"`
 	Prompt         string `json:"prompt"`
 	Model          string `json:"model,omitempty"`
+	Provider       string `json:"-"` // Optional gateway ?provider=... override
 	Size           string `json:"size,omitempty"`
 	ResponseFormat string `json:"response_format,omitempty"`
 }

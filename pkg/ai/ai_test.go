@@ -311,3 +311,78 @@ func TestEditImage(t *testing.T) {
 		}
 	})
 }
+
+func TestImageProviderAndURLNormalization(t *testing.T) {
+	var seenQuery string
+	var seenDownloadAuth string
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/images/generations":
+			seenQuery = r.URL.RawQuery
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"url":"/v1/images/result/abc-123"}]}`))
+		case "/v1/images/edits":
+			seenQuery = r.URL.RawQuery
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"url":"http://localhost:8080/v1/images/result/xyz-789"}]}`))
+		case "/v1/images/result/abc-123", "/v1/images/result/xyz-789":
+			seenDownloadAuth = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte("png-bytes"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(
+		srv.URL+"/v1",
+		"secret-token",
+		WithDefaultImageProvider("agy-gateway-image"),
+		WithDefaultImageModel("gemini-4-hydrogen-low"),
+	)
+
+	genResp, err := client.GenerateImage(context.Background(), &ImageRequest{
+		Prompt:         "green pyramid",
+		Size:           "1024x1024",
+		ResponseFormat: "url",
+	})
+	if err != nil {
+		t.Fatalf("GenerateImage error: %v", err)
+	}
+	if seenQuery != "provider=agy-gateway-image" {
+		t.Fatalf("expected provider=agy-gateway-image, got %q", seenQuery)
+	}
+	wantGenURL := srv.URL + "/v1/images/result/abc-123"
+	if genResp.URL != wantGenURL {
+		t.Fatalf("expected normalized URL %q, got %q", wantGenURL, genResp.URL)
+	}
+	if string(genResp.Data) != "png-bytes" {
+		t.Fatalf("expected downloaded bytes 'png-bytes', got %q", string(genResp.Data))
+	}
+	if seenDownloadAuth != "Bearer secret-token" {
+		t.Fatalf("expected Authorization header on result download, got %q", seenDownloadAuth)
+	}
+
+	seenQuery = ""
+	seenDownloadAuth = ""
+	editResp, err := client.EditImage(context.Background(), &ImageEditRequest{
+		ImageBytes:     []byte{0x89, 0x50, 0x4E, 0x47},
+		Prompt:         "make it green",
+		ResponseFormat: "url",
+	})
+	if err != nil {
+		t.Fatalf("EditImage error: %v", err)
+	}
+	if seenQuery != "provider=agy-gateway-image" {
+		t.Fatalf("expected provider=agy-gateway-image on edit, got %q", seenQuery)
+	}
+	wantEditURL := srv.URL + "/v1/images/result/xyz-789"
+	if editResp.URL != wantEditURL {
+		t.Fatalf("expected normalized localhost URL %q, got %q", wantEditURL, editResp.URL)
+	}
+	if string(editResp.Data) != "png-bytes" {
+		t.Fatalf("expected downloaded bytes 'png-bytes', got %q", string(editResp.Data))
+	}
+}

@@ -72,9 +72,9 @@ func TestPipeline_AspectRatioToSize(t *testing.T) {
 		want  string
 	}{
 		{ratio: "1:1", want: "1024x1024"},
-		{ratio: "16:9", want: "1344x768"},
-		{ratio: "9:16", want: "768x1344"},
-		{ratio: "4:3", want: "1152x896"},
+		{ratio: "16:9", want: "1792x1024"},
+		{ratio: "9:16", want: "1024x1792"},
+		{ratio: "4:3", want: "1200x896"},
 		{ratio: "", want: "1024x1024"},
 		{ratio: "unknown", want: "1024x1024"},
 	}
@@ -114,8 +114,8 @@ func TestPipeline_Generate_ReturnsPipelineGenerations(t *testing.T) {
 	if gotModel != "flux" {
 		t.Errorf("model = %q, want %q", gotModel, "flux")
 	}
-	if gotSize != "1344x768" {
-		t.Errorf("size = %q, want %q", gotSize, "1344x768")
+	if gotSize != "1792x1024" {
+		t.Errorf("size = %q, want %q", gotSize, "1792x1024")
 	}
 	if gw.chatCalls != 0 {
 		t.Errorf("expected 0 chat calls for English prompt, got %d", gw.chatCalls)
@@ -226,7 +226,7 @@ func TestPipeline_Edit_PrimarySucceeds(t *testing.T) {
 	if string(imgBytes) != "edited-result" {
 		t.Fatalf("imgBytes = %q, want %q", string(imgBytes), "edited-result")
 	}
-	if string(gotBytes) != "source-image" || gotModel != "gpt-image-1" || gotSize != "768x1344" {
+	if string(gotBytes) != "source-image" || gotModel != "gpt-image-1" || gotSize != "1024x1792" {
 		t.Errorf("unexpected EditImage args: bytes=%q model=%q size=%q", string(gotBytes), gotModel, gotSize)
 	}
 	if gw.visionCalls != 0 || gw.chatCalls != 0 || gw.generateImageCalls != 0 {
@@ -332,10 +332,10 @@ func TestPipeline_ListImageModels(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListImageModels() error = %v", err)
 		}
-		if len(models) != 2 {
-			t.Fatalf("expected 2 image models, got %d (%+v)", len(models), models)
+		if len(models) != 4 {
+			t.Fatalf("expected 4 image models, got %d (%+v)", len(models), models)
 		}
-		if models[0].ID != "flux-dev" || models[1].ID != "gpt-image-1" {
+		if models[0].ID != "gemini-4-hydrogen-low" || models[1].ID != "imagen-3" || models[2].ID != "flux-dev" || models[3].ID != "gpt-image-1" {
 			t.Errorf("unexpected models: %+v", models)
 		}
 	})

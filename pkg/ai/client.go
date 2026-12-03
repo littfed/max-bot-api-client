@@ -12,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strings"
 	"time"
 
@@ -42,6 +43,13 @@ func WithDefaultImageModel(model string) Option {
 	}
 }
 
+// WithDefaultImageProvider sets the optional ?provider=... query parameter for image requests.
+func WithDefaultImageProvider(provider string) Option {
+	return func(c *Client) {
+		c.defaultImageProvider = strings.TrimSpace(provider)
+	}
+}
+
 // WithDefaultAudioModel sets the fallback audio transcription model.
 func WithDefaultAudioModel(model string) Option {
 	return func(c *Client) {
@@ -65,13 +73,14 @@ func WithTimeout(timeout time.Duration) Option {
 
 // Client is a lightweight, zero-dependency client for OpenAI/Anthropic compatible AI gateways (like go-model-api).
 type Client struct {
-	endpoint           string
-	apiKey             string
-	httpClient         *http.Client
-	defaultChatModel   string
-	defaultImageModel  string
-	defaultAudioModel  string
-	defaultVisionModel string
+	endpoint             string
+	apiKey               string
+	httpClient           *http.Client
+	defaultChatModel     string
+	defaultImageModel    string
+	defaultImageProvider string
+	defaultAudioModel    string
+	defaultVisionModel   string
 }
 
 // NewClient initializes a new AI gateway client.
@@ -299,7 +308,12 @@ func (c *Client) GenerateImage(ctx context.Context, req *ImageRequest) (*ImageRe
 		return nil, fmt.Errorf("ai: marshal error: %w", err)
 	}
 
-	apiURL := fmt.Sprintf("%s/images/generations", c.endpoint)
+	provider := strings.TrimSpace(req.Provider)
+	if provider == "" {
+		provider = c.defaultImageProvider
+	}
+
+	apiURL := c.buildImageURL("/images/generations", provider)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, err
@@ -389,7 +403,12 @@ func (c *Client) EditImage(ctx context.Context, req *ImageEditRequest) (*ImageRe
 		return nil, fmt.Errorf("ai: close writer failed: %w", err)
 	}
 
-	apiURL := fmt.Sprintf("%s/images/edits", c.endpoint)
+	provider := strings.TrimSpace(req.Provider)
+	if provider == "" {
+		provider = c.defaultImageProvider
+	}
+
+	apiURL := c.buildImageURL("/images/edits", provider)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bodyBuf)
 	if err != nil {
 		return nil, err
@@ -465,7 +484,7 @@ func (c *Client) parseImageResponse(ctx context.Context, respBody []byte, model 
 	}
 
 	var imgBytes []byte
-	imgURL := rawResp.Data[0].URL
+	imgURL := c.normalizeImageURL(rawResp.Data[0].URL)
 
 	if rawResp.Data[0].B64JSON != "" {
 		b, err := base64.StdEncoding.DecodeString(rawResp.Data[0].B64JSON)
@@ -477,6 +496,9 @@ func (c *Client) parseImageResponse(ctx context.Context, respBody []byte, model 
 		// Download image bytes from URL
 		downloadReq, err := http.NewRequestWithContext(ctx, http.MethodGet, imgURL, nil)
 		if err == nil {
+			if c.apiKey != "" && c.isGatewayURL(imgURL) {
+				downloadReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+			}
 			dlResp, dlErr := c.httpClient.Do(downloadReq)
 			if dlErr == nil && dlResp.StatusCode == http.StatusOK {
 				imgBytes, _ = io.ReadAll(dlResp.Body)
@@ -491,6 +513,53 @@ func (c *Client) parseImageResponse(ctx context.Context, respBody []byte, model 
 		Model:   model,
 		Latency: time.Since(start),
 	}, nil
+}
+
+func (c *Client) buildImageURL(path, provider string) string {
+	apiURL := fmt.Sprintf("%s%s", c.endpoint, path)
+	if provider != "" {
+		apiURL += "?provider=" + url.QueryEscape(provider)
+	}
+	return apiURL
+}
+
+func (c *Client) gatewayBaseOrigin() string {
+	parsed, err := url.Parse(c.endpoint)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func (c *Client) isGatewayURL(rawURL string) bool {
+	origin := c.gatewayBaseOrigin()
+	if origin == "" {
+		return false
+	}
+	return strings.HasPrefix(rawURL, origin+"/") || rawURL == origin
+}
+
+func (c *Client) normalizeImageURL(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	origin := c.gatewayBaseOrigin()
+	if origin == "" {
+		return trimmed
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		return origin + trimmed
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if (host == "localhost" || host == "127.0.0.1") && !strings.Contains(strings.ToLower(origin), host) {
+		return origin + parsed.RequestURI()
+	}
+	return trimmed
 }
 
 // TranscribeAudio sends audio bytes to /audio/transcriptions (Whisper STT).

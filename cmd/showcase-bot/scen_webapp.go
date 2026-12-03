@@ -504,11 +504,10 @@ func RegisterWebappScenario(
 		var imgBytes []byte
 
 		if aiClient != nil {
-			aiCtx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
+			aiCtx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 			imgResp, imgErr := aiClient.GenerateImage(aiCtx, &ai.ImageRequest{
 				Prompt: fullPrompt,
-				Model:  "gemini-2.5-flash-image",
-				Size:   "512x512",
+				Size:   "1024x1024",
 			})
 			cancel()
 

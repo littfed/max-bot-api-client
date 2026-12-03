@@ -16,7 +16,7 @@ import (
 const (
 	chatTimeout    = 60 * time.Second
 	visionTimeout  = 30 * time.Second
-	imageTimeout   = 60 * time.Second
+	imageTimeout   = 180 * time.Second
 	modelsTimeout  = 10 * time.Second
 	modelsCacheTTL = 5 * time.Minute
 	chatMaxTokens  = 4096
@@ -161,11 +161,11 @@ func (g *aiClientGateway) GenerateImage(ctx context.Context, prompt, aspectRatio
 func aspectRatioToSize(aspectRatio string) string {
 	switch strings.TrimSpace(aspectRatio) {
 	case "16:9":
-		return "1280x720"
+		return "1792x1024"
 	case "4:5":
 		return "896x1120"
 	case "9:16":
-		return "720x1280"
+		return "1024x1792"
 	default:
 		return "1024x1024"
 	}
