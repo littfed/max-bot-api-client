@@ -321,7 +321,7 @@ func TestPipeline_Edit_DoesNotFallbackOnTransientErrors(t *testing.T) {
 }
 
 func TestPipeline_ListImageModels(t *testing.T) {
-	t.Run("filters image models from gateway", func(t *testing.T) {
+	t.Run("returns only the two curated agy-gateway-image models", func(t *testing.T) {
 		gw := &mockAIGateway{
 			listModelsFn: func(ctx context.Context) ([]string, error) {
 				return []string{"gpt-4o", "flux-dev", "gpt-image-1", "whisper-1"}, nil
@@ -332,27 +332,11 @@ func TestPipeline_ListImageModels(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListImageModels() error = %v", err)
 		}
-		if len(models) != 4 {
-			t.Fatalf("expected 4 image models, got %d (%+v)", len(models), models)
+		if len(models) != 2 {
+			t.Fatalf("expected 2 image models, got %d (%+v)", len(models), models)
 		}
-		if models[0].ID != "gemini-4-hydrogen-low" || models[1].ID != "imagen-3" || models[2].ID != "flux-dev" || models[3].ID != "gpt-image-1" {
+		if models[0].ID != "gemini-4-hydrogen-low" || models[1].ID != "imagen-3" {
 			t.Errorf("unexpected models: %+v", models)
-		}
-	})
-
-	t.Run("falls back to defaults when gateway fails", func(t *testing.T) {
-		gw := &mockAIGateway{
-			listModelsFn: func(ctx context.Context) ([]string, error) {
-				return nil, errors.New("gateway down")
-			},
-		}
-		p := NewPipeline(gw)
-		models, err := p.ListImageModels(context.Background())
-		if err != nil {
-			t.Fatalf("ListImageModels() error = %v", err)
-		}
-		if len(models) < 2 {
-			t.Fatalf("expected fallback default models, got %+v", models)
 		}
 	})
 }

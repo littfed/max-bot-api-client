@@ -28,7 +28,6 @@ const (
 var defaultImageModels = []ModelOption{
 	{ID: "gemini-4-hydrogen-low", Label: "Gemini 4 Hydrogen (agy-gateway)", Description: "Рекомендуемая модель генерации и редактирования (agy-gateway-image)"},
 	{ID: "imagen-3", Label: "Imagen 3 (agy-gateway)", Description: "Google Imagen 3 через agy-gateway-image"},
-	{ID: "flux", Label: "FLUX", Description: "Универсальная быстрая генерация изображений"},
 }
 
 // AIGateway abstracts chat, model listing, vision, image generation, and image editing.
@@ -207,54 +206,9 @@ func NewPipeline(gw AIGateway) *Pipeline {
 	}
 }
 
-// ListImageModels returns curated image models available from the gateway,
-// falling back to default models if the gateway is unavailable or returns none.
-func (p *Pipeline) ListImageModels(ctx context.Context) ([]ModelOption, error) {
-	if p.gw == nil {
-		return append([]ModelOption(nil), defaultImageModels...), nil
-	}
-	rawModels, err := p.gw.ListModels(ctx)
-	if err != nil || len(rawModels) == 0 {
-		return append([]ModelOption(nil), defaultImageModels...), nil
-	}
-
-	known := make(map[string]ModelOption, len(defaultImageModels))
-	for _, opt := range defaultImageModels {
-		known[strings.ToLower(opt.ID)] = opt
-	}
-
-	var result []ModelOption
-	seen := make(map[string]struct{})
-	// Always surface primary agy-gateway-image models first so they are selected by default in Mini App.
-	for _, opt := range defaultImageModels[:2] {
-		key := strings.ToLower(opt.ID)
-		seen[key] = struct{}{}
-		result = append(result, opt)
-	}
-	for _, id := range rawModels {
-		trimmed := strings.TrimSpace(id)
-		if trimmed == "" || !isImageModelID(trimmed) {
-			continue
-		}
-		key := strings.ToLower(trimmed)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		if opt, ok := known[key]; ok {
-			result = append(result, opt)
-			continue
-		}
-		result = append(result, ModelOption{
-			ID:    trimmed,
-			Label: trimmed,
-		})
-	}
-
-	if len(result) == 0 {
-		return append([]ModelOption(nil), defaultImageModels...), nil
-	}
-	return result, nil
+// ListImageModels returns the curated working agy-gateway-image models.
+func (p *Pipeline) ListImageModels(_ context.Context) ([]ModelOption, error) {
+	return append([]ModelOption(nil), defaultImageModels...), nil
 }
 
 // Generate creates a new image from a text prompt. If the prompt contains Cyrillic
@@ -401,31 +355,6 @@ func isEditUnsupportedError(err error) bool {
 	}
 	for _, m := range markers {
 		if strings.Contains(msg, m) {
-			return true
-		}
-	}
-	return false
-}
-
-func isImageModelID(id string) bool {
-	lower := strings.ToLower(id)
-	keywords := []string{
-		"flux",
-		"image",
-		"dall-e",
-		"sdxl",
-		"sd-",
-		"stable-diffusion",
-		"imagen",
-		"midjourney",
-		"recraft",
-		"ideogram",
-		"seedream",
-		"kandinsky",
-		"wanx",
-	}
-	for _, kw := range keywords {
-		if strings.Contains(lower, kw) {
 			return true
 		}
 	}
